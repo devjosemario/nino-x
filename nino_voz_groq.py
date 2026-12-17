@@ -29,6 +29,7 @@ from configuracao_nino import carregar_configuracao, definir_modo, mostrar_aviso
 load_dotenv()
 
 from controle_tela import (
+    ativar_aba_existente,
     abrir_aplicativo_menu_iniciar,
     fechar_janela_local,
     executar_controle_tela,
@@ -439,7 +440,13 @@ def acao_abrir_site(site):
     if not url:
         return "Não conheço esse site."
 
-    webbrowser.open(url)
+    aba_existente = ativar_aba_existente(site)
+    if aba_existente is True:
+        return f"Certo, abrindo a aba do {nome} que já estava aberta."
+    if aba_existente is None:
+        return f"Não consegui verificar as abas abertas. Não abri outra aba do {nome}."
+    if not webbrowser.open(url, new=2):
+        return f"Não consegui abrir o {nome} no navegador."
     return f"Abrindo o {nome}."
 
 
@@ -448,6 +455,22 @@ def pedido_abrir_whatsapp(comando):
     return "whatsapp" in frase and bool(
         re.search(r"\b(abrir|abra|abre|acessar|acesse|acessa|entrar|entre)\b", frase)
     )
+
+
+def pedido_abrir_site(comando):
+    """Reconhece abertura de sites para não tratá-los como executáveis locais."""
+    frase = normalizar_texto(comando)
+    pede_abertura = bool(re.search(
+        r"\b(abrir|abra|abre|abro|abri|acessar|acesse|acessa|entrar|entre)\b",
+        frase,
+    ))
+    if not pede_abertura:
+        return None
+
+    for site in SITES:
+        if re.search(rf"\b{re.escape(site)}\b", frase):
+            return site
+    return None
 
 
 def pedido_fechar_janela(comando):
@@ -492,24 +515,96 @@ def pesquisa_youtube_pedida(comando):
 
     termo = busca.group(1).strip()
     termo = re.sub(r"^(?:rapido|rapidamente|por favor)\s+", "", termo)
+    # Aceita as duas formas comuns: "pesquise no YouTube X" e "pesquise X no YouTube".
+    termo = re.sub(r"^(?:no|pelo)\s+youtube\b\s*", "", termo)
     termo = re.sub(r"\s+(?:no|pelo) youtube$", "", termo).strip()
     return termo or None
 
 
 def pesquisar_youtube(termo):
     url = "https://www.youtube.com/results?search_query=" + quote_plus(termo)
-    webbrowser.open(url)
+    aba_existente = ativar_aba_existente("youtube")
+    if aba_existente is True:
+        try:
+            import pyautogui
+            pyautogui.FAILSAFE = True
+            pyautogui.hotkey("ctrl", "l")
+            pyautogui.write(url, interval=0)
+            pyautogui.press("enter")
+        except Exception:
+            return "Encontrei uma aba do YouTube, mas não consegui pesquisar nela."
+    elif aba_existente is None:
+        return "Não consegui verificar as abas abertas do YouTube, então não abri outra aba."
+    elif not webbrowser.open(url, new=2):
+        return "Não consegui abrir a pesquisa do YouTube no navegador."
     return f"Certo, pesquisando {termo} no YouTube."
 
 
 def pedido_abrir_youtube_selecionar_video(comando):
     frase = normalizar_texto(comando)
+    alvo_especifico = bool(
+        re.search(
+            r"\b(primeiro|primeira|segundo|segunda)\b.{0,40}\b(video|resultado)\b|"
+            r"\b(video|resultado)\b.{0,80}\b(com|mostra|aparece|que|onde|sobre)\b",
+            frase,
+        )
+    )
     return (
         "youtube" in frase
-        and bool(re.search(r"\b(abrir|abra|abre|acessar|acesse|acessa)\b", frase))
-        and bool(re.search(r"\b(selecione|selecionar|clique|clica|clicar|abra|abrir)\b", frase))
-        and bool(re.search(r"\b(primeiro|primeira|segundo|segunda)\b.{0,24}\b(video|resultado)\b", frase))
+        and bool(re.search(r"\b(abrir|abra|abre|abri|aberto|acessar|acesse|acessa)\b", frase))
+        and bool(re.search(
+            r"\b(selecione|selecionar|selecionei|clique|clica|clicar|clicado|clicada|"
+            r"cliquei|abra|abrir|abri)\b",
+            frase,
+        ))
+        and alvo_especifico
     )
+
+
+def pedido_clicar_video_visivel(comando):
+    """Detecta pedidos para selecionar um vídeo pelo conteúdo visível na tela."""
+    frase = normalizar_texto(comando)
+    return (
+        bool(re.search(r"\b(video|videos|resultado|resultados)\b", frase))
+        and bool(re.search(
+            r"\b(clique|clica|clicar|cliquei|clicado|selecione|selecionar|"
+            r"abra|abrir|abre|abri|toque|tocar)\b",
+            frase,
+        ))
+    )
+
+
+def pedido_analisar_tela(comando):
+    """Reconhece pedidos apenas para observar e descrever a tela atual."""
+    frase = normalizar_texto(comando)
+    menciona_tela = bool(re.search(r"\b(tela|monitor|janela|o que aparece|o que esta acontecendo)\b", frase))
+    pede_observacao = bool(re.search(
+        r"\b(ver|veja|ve|olha|olhe|olhar|analise|analisar|observe|observar|"
+        r"descreva|descrever|mostre|mostrar|diga|me diga)\b",
+        frase,
+    ))
+    pede_acao = bool(re.search(
+        r"\b(clique|clica|clicar|digite|digitar|escreva|escrever|envie|enviar|"
+        r"abra|abrir|feche|fechar|selecione|selecionar)\b",
+        frase,
+    ))
+    return menciona_tela and pede_observacao and not pede_acao
+
+
+def pedido_operacao_elemento_visual(comando):
+    """Identifica ordens para interagir com um botão, ícone, campo ou item visível."""
+    frase = normalizar_texto(comando)
+    pede_acao = bool(re.search(
+        r"\b(clique|clica|clicar|cliquei|clicado|digite|digitar|escreva|escrever|"
+        r"selecione|selecionar|toque|tocar)\b",
+        frase,
+    ))
+    menciona_alvo = bool(re.search(
+        r"\b(botao|icone|caixa|campo|texto|video|resultado|item|primeiro|segundo|"
+        r"ali|aqui|aquele|aquela|naquele|naquela|aparece|mostra|rotulo)\b",
+        frase,
+    ))
+    return pede_acao and menciona_alvo
 
 
 # ============================================================
@@ -848,7 +943,8 @@ def pedido_visual_direto(comando):
         "leia", "ler", "analise", "analisar", "capture", "capturar",
     }
     verbos_controle = {
-        "clique", "clicar", "digite", "digitar", "selecione", "selecionar",
+        "clique", "clicar", "cliquei", "clicado", "clicada",
+        "digite", "digitar", "selecione", "selecionar",
     }
     referencias_tela = {"tela", "monitor", "janela"}
     pergunta_sobre_tela = bool(
@@ -946,7 +1042,7 @@ def pedido_interacao_visual(comando):
 
     operacoes = re.findall(
         r"\b(abrir|abra|abre|iniciar|inicie|inicia|va|vai|entre|entra|localize|localizar|encontre|encontrar|"
-        r"clique|clica|clicar|digite|digita|digitar|escreva|escreve|escrever|"
+        r"clique|clica|clicar|cliquei|clicado|digite|digita|digitar|escreva|escreve|escrever|"
         r"pesquise|pesquisa|pesquisar|procure|procurar|busque|buscar|selecione|selecionar|"
         r"envie|envia|enviar|mande|manda|mandar|"
         r"toque|pressione|pressionar|role|rolar|feche|fechar|minimize|minimizar|"
@@ -960,6 +1056,7 @@ def pedido_interacao_visual(comando):
         re.search(
             r"\b(youtube|whatsapp|instagram|facebook|chrome|firefox|edge|discord|spotify|"
             r"valorant|valorante|steam|contato|aplicativo|app|programa|site|navegador|browser|"
+            r"video|resultado|"
             r"mensagem|computador|pc|tela|janela|desktop|area de trabalho|documento|arquivo|pasta|menu|botao|campo)\b",
             frase,
         )
@@ -1006,6 +1103,7 @@ INSTRUCOES_SISTEMA = (
     "Se o usuário fizer uma piada, reaja com naturalidade e às vezes com um 'haha' breve; não force risadas, "
     "não faça piadas em momentos sérios e não afirme ter sentimentos humanos. "
     "Use as preferências salvas para adaptar seu jeito de conversar sem perder clareza. "
+    "Aplique as regras de comportamento que o usuário ensinou quando forem relevantes à tarefa atual. "
     "Quando o pedido do usuário corresponder a uma ação conhecida, use a ferramenta apropriada. "
     "Use controlar_tela quando a tarefa exigir observar a tela. A autorização contínua de controle já foi concedida pelo usuário. "
     "A ferramenta de tela disponível se chama exatamente controlar_tela. Nunca invente outro nome de ferramenta. "
@@ -1344,12 +1442,18 @@ def processar_comando(comando):
 
     if pedido_abrir_youtube_selecionar_video(comando):
         falar("Abrindo o YouTube. Vou selecionar o vídeo que você pediu.")
-        if not webbrowser.open(SITES["youtube"][0], new=2):
+        aba_existente = ativar_aba_existente("youtube")
+        if aba_existente is None:
+            texto = "Não consegui verificar as abas abertas do YouTube, então não abri outra."
+            falar(texto)
+            lembrar(comando, texto)
+            return True
+        if aba_existente is False and not webbrowser.open(SITES["youtube"][0], new=2):
             texto = "Não consegui abrir o YouTube no navegador."
             falar(texto)
             lembrar(comando, texto)
             return True
-        time.sleep(2.0)
+        time.sleep(0.2 if aba_existente else 2.0)
         tarefa = (
             "O YouTube foi aberto pelo navegador. Na página visível, clique somente no vídeo principal "
             "da posição pedida, contado de cima para baixo. Não digite texto nem use o terminal. "
@@ -1364,6 +1468,66 @@ def processar_comando(comando):
         falar(texto)
         lembrar(comando, texto)
         return continuar
+
+    if pedido_clicar_video_visivel(comando):
+        tarefa = (
+            "Na página ou aplicativo que já está visível, localize o vídeo solicitado pelo título, "
+            "assunto, posição e/ou miniatura descritos pelo usuário. Compare a fala com o texto e as "
+            "imagens dos cartões de vídeo visíveis. Identifique o cartão inteiro, não apenas um quadrado "
+            "ou uma imagem isolada. Nomes de jogos, pessoas e assuntos podem fazer parte do título do "
+            "vídeo; não os trate como pedidos para abrir aplicativos. Clique uma única vez no cartão que "
+            "corresponder claramente. Se não houver uma correspondência única e clara, não clique e "
+            "pergunte qual vídeo ele quis dizer. "
+            f"Pedido original: {comando}"
+        )
+        texto, continuar = executar_tarefa_visual(
+            tarefa,
+            autorizada_visualmente=pedido_visual_direto(comando),
+        )
+        falar(texto)
+        lembrar(comando, texto)
+        return continuar
+
+    if pedido_analisar_tela(comando):
+        tarefa = (
+            "Observe a tela atual e descreva de forma clara o aplicativo, a página e os elementos "
+            "visíveis que ajudam a entender o que está acontecendo. Não clique, não digite e não altere "
+            "nada. Guarde uma descrição curta dos elementos principais para orientar perguntas e comandos "
+            "visuais que o usuário der logo depois. "
+            f"Pedido original: {comando}"
+        )
+        texto, continuar = executar_tarefa_visual(
+            tarefa,
+            autorizada_visualmente=pedido_visual_direto(comando),
+        )
+        falar(texto)
+        lembrar(comando, texto)
+        return continuar
+
+    if pedido_operacao_elemento_visual(comando):
+        tarefa = (
+            "Use a imagem atual e, se disponível, o contexto da análise de tela imediatamente anterior. "
+            "Localize o botão, ícone, campo de texto ou item que o usuário descreveu pelo rótulo, formato, "
+            "ícone ou posição. Confira se ele ainda está visível na imagem atual; contexto anterior ajuda "
+            "a identificar, mas não substitui essa conferência. Execute apenas a ação pedida, como clicar "
+            "ou digitar o texto especificado. Não clique em um alvo diferente se a descrição estiver ambígua; "
+            "pergunte qual elemento o usuário quis dizer. "
+            f"Pedido original: {comando}"
+        )
+        texto, continuar = executar_tarefa_visual(
+            tarefa,
+            autorizada_visualmente=pedido_visual_direto(comando),
+        )
+        falar(texto)
+        lembrar(comando, texto)
+        return continuar
+
+    site_pedido = pedido_abrir_site(comando)
+    if site_pedido:
+        texto = acao_abrir_site(site_pedido)
+        falar(texto)
+        lembrar(comando, texto)
+        return True
 
     if pedido_abrir_whatsapp(comando):
         acao_abrir_site("whatsapp")

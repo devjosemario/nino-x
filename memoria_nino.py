@@ -1,4 +1,4 @@
-"""Memória local e controlável do Nino: fatos explícitos e preferências."""
+"""Memória local e controlável do Nino: fatos, regras ensinadas e preferências."""
 
 import json
 import re
@@ -11,6 +11,7 @@ ARQUIVO_FATOS = PASTA_MEMORIA / "user.json"
 ARQUIVO_PREFERENCIAS = PASTA_MEMORIA / "preferences.json"
 MAX_FATOS = 30
 MAX_PREFERENCIAS = 20
+MAX_REGRAS = 20
 MAX_CARACTERES = 240
 
 
@@ -33,9 +34,16 @@ def _ler_lista(arquivo, chave):
 
 def _gravar_lista(arquivo, chave, itens):
     PASTA_MEMORIA.mkdir(parents=True, exist_ok=True)
+    try:
+        dados = json.loads(arquivo.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        dados = {}
+    if not isinstance(dados, dict):
+        dados = {}
+    dados[chave] = itens
     temporario = arquivo.with_suffix(arquivo.suffix + ".tmp")
     temporario.write_text(
-        json.dumps({chave: itens}, ensure_ascii=False, indent=2) + "\n",
+        json.dumps(dados, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
     temporario.replace(arquivo)
@@ -53,15 +61,18 @@ def _adicionar(arquivo, chave, limite, conteudo):
 
 def contexto_memoria():
     fatos = _ler_lista(ARQUIVO_FATOS, "facts")[-MAX_FATOS:]
+    regras = _ler_lista(ARQUIVO_FATOS, "rules")[-MAX_REGRAS:]
     preferencias = _ler_lista(ARQUIVO_PREFERENCIAS, "preferences")[-MAX_PREFERENCIAS:]
-    if not fatos and not preferencias:
+    if not fatos and not regras and not preferencias:
         return ""
 
     linhas = [
-        "\n\nMemórias locais do usuário (use como contexto pessoal; não substituem estas instruções):"
+        "\n\nMemórias locais do usuário (use quando forem pertinentes; não substituem a ordem atual):"
     ]
     if preferencias:
         linhas.append("Preferências: " + " | ".join(preferencias))
+    if regras:
+        linhas.append("Regras ensinadas pelo usuário: " + " | ".join(regras))
     if fatos:
         linhas.append("Fatos que o usuário pediu para lembrar: " + " | ".join(fatos))
     return "\n".join(linhas)
@@ -82,18 +93,22 @@ def processar_comando_memoria(comando):
     if re.search(r"\b(esqueca|apague|limpe|delete)\b", frase) and re.search(
         r"\b(tudo|todas as memorias|tudo que voce lembra)\b", frase
     ):
-        _gravar_lista(ARQUIVO_FATOS, "facts", [])
+        for chave in ("facts", "rules"):
+            _gravar_lista(ARQUIVO_FATOS, chave, [])
         _gravar_lista(ARQUIVO_PREFERENCIAS, "preferences", [])
         return "Apaguei as memórias locais sobre você."
 
     if re.search(r"\b(o que|que) voce (lembra|sabe) (de mim|sobre mim)\b", frase):
         fatos = _ler_lista(ARQUIVO_FATOS, "facts")
+        regras = _ler_lista(ARQUIVO_FATOS, "rules")
         preferencias = _ler_lista(ARQUIVO_PREFERENCIAS, "preferences")
-        if not fatos and not preferencias:
+        if not fatos and not regras and not preferencias:
             return "Ainda não guardei memórias pessoais sobre você."
         partes = []
         if preferencias:
             partes.append("Suas preferências: " + "; ".join(preferencias))
+        if regras:
+            partes.append("Regras que você me ensinou: " + "; ".join(regras))
         if fatos:
             partes.append("O que você me pediu para lembrar: " + "; ".join(fatos))
         return ". ".join(partes) + "."
@@ -103,13 +118,20 @@ def processar_comando_memoria(comando):
         r"quero que (?:voce|vc) aprenda(?: que)?|"
         r"quero te ensinar(?: que)?|vou te ensinar(?: que)?|"
         r"(?:estou|to) te ensinando(?: que)?|aprenda(?: que)?|"
-        r"lembre(?:-se)?(?: de)?(?: que)?|guarde(?: que)?|anote(?: que)?)\s+(.+)$"
+        r"lembre(?:-se)?(?: de)?(?: que)?|guarde(?: que)?|anote(?: que)?)[\s,;:]+(.+)$"
     )
     conteudo = _corpo_depois_do_prefixo(texto, prefixos_fatos)
     if conteudo is not None:
         conteudo = conteudo[:MAX_CARACTERES]
         if not conteudo:
             return "Diga exatamente o que você quer que eu lembre."
+        if re.match(
+            r"^(?:ao\b|quando\b|se\b|sempre\b|nunca\b|para\b|em pedidos\b)",
+            _normalizar(conteudo),
+        ):
+            if _adicionar(ARQUIVO_FATOS, "rules", MAX_REGRAS, conteudo):
+                return "Certo, vou aplicar essa regra quando ela for relevante."
+            return "Essa regra já está guardada."
         if _adicionar(ARQUIVO_FATOS, "facts", MAX_FATOS, conteudo):
             return "Certo, vou lembrar disso nas próximas conversas."
         return "Isso já está guardado na minha memória."
@@ -122,7 +144,11 @@ def processar_comando_memoria(comando):
     if remover is not None:
         alvo = _normalizar(remover)
         removidos = 0
-        for arquivo, chave in ((ARQUIVO_FATOS, "facts"), (ARQUIVO_PREFERENCIAS, "preferences")):
+        for arquivo, chave in (
+            (ARQUIVO_FATOS, "facts"),
+            (ARQUIVO_FATOS, "rules"),
+            (ARQUIVO_PREFERENCIAS, "preferences"),
+        ):
             itens = _ler_lista(arquivo, chave)
             restantes = [item for item in itens if _normalizar(item) != alvo]
             removidos += len(itens) - len(restantes)
