@@ -1,12 +1,12 @@
 .venv/
 .env
 __pycache__/
+*.py[cod]
 fala_*.mp3
 fala.mp3
 nino_*.mp3
 log_groq.txt
 backups/
-memory/conversations.json
-memory/user.json
-memory/preferences.json
+memory/
+config/nino_settings.json
 vosk-model-small-pt-0.3/
