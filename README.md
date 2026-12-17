@@ -26,6 +26,10 @@ O Nino X é um projeto pessoal de assistente virtual para Windows. A proposta é
 
 A beta web é servida somente em 127.0.0.1:8766. Ela não aciona as ferramentas de controle de tela ou Blender da versão desktop.
 
+## Publicar uma variante online no Vercel
+
+A variante hospedada tem chat e transcrição de voz pela Groq, com chave mantida no servidor. Ela não executa comandos no computador do visitante. Consulte [DEPLOY-VERCEL.md](DEPLOY-VERCEL.md) para configurar a publicação. A beta local descrita abaixo continua sendo executada no Windows.
+
 ## Executar no Windows
 
 Instale as dependências da interface: python -m pip install -r requirements-beta.txt
